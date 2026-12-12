@@ -1,0 +1,46 @@
+name: Daily Macro Data Update
+
+on:
+  schedule:
+    # 매주 화~토 UTC 22:30 실행 = 한국시간(KST) 화~토 오전 07:30 (미국 월~금 장 마감 후)
+    - cron: '30 22 * * 1-5'
+  workflow_dispatch: # GitHub Actions 탭에서 수동 즉시 실행 가능
+
+permissions:
+  contents: write
+
+jobs:
+  update-macro-json:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Fetch macro indicators & generate macro_data.json
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+        run: |
+          python fetch_macro.py
+
+      - name: Commit and push updated macro_data.json
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add macro_data.json
+          if git diff --staged --quiet; then
+            echo "변경된 데이터가 없습니다."
+          else
+            git commit -m "chore: update macro_data.json ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+            git push
+          fi
