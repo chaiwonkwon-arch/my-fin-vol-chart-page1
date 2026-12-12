@@ -1,0 +1,28 @@
+{
+  "lastUpdated": "2026-12-13T07:00:00+09:00",
+  "source": "Initial Seed (Run GitHub Actions to update)",
+  "vixVelocity": -0.6,
+  "indicators": {
+    "netLiquidity": 1.45,
+    "ust10y": 4.18,
+    "curve10y2y": 28,
+    "hySpread": 3.12,
+    "dxy": 103.65,
+    "wti": 69.8,
+    "bei10y": 2.28,
+    "vix": 16.4,
+    "move": 94.5,
+    "naaim": 78.5,
+    "putCall": 0.82,
+    "erp": 1.45
+  },
+  "extra": {
+    "netLiquidityAbs": 6.18,
+    "sp500": 6045
+  },
+  "history": {
+    "labels": ["W-11", "W-10", "W-9", "W-8", "W-7", "W-6", "W-5", "W-4", "W-3", "W-2", "W-1", "현재"],
+    "liquidity": [5.94, 5.98, 5.95, 6.01, 6.04, 6.02, 6.07, 6.10, 6.09, 6.13, 6.15, 6.18],
+    "sp500": [5740, 5795, 5760, 5830, 5880, 5855, 5910, 5950, 5920, 5985, 6015, 6045]
+  }
+}
