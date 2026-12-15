@@ -1,24 +1,24 @@
 {
-  "lastUpdated": "2026-12-13T03:16:22.023004+09:00",
+  "lastUpdated": "2026-12-16T01:11:39.110674+09:00",
   "source": "GitHub Actions (FRED + yfinance)",
-  "vixVelocity": -3.0,
+  "vixVelocity": 0.7,
   "indicators": {
     "netLiquidity": 0.53,
-    "ust10y": 4.93,
+    "ust10y": 4.88,
     "curve10y2y": 14,
-    "hySpread": 3.76,
-    "dxy": 105.51,
-    "wti": 77.2,
-    "bei10y": 2.09,
-    "vix": 23.2,
-    "move": 87.6,
-    "naaim": 49.0,
-    "putCall": 0.92,
-    "erp": -0.26
+    "hySpread": 3.8,
+    "dxy": 105.9,
+    "wti": 76.3,
+    "bei10y": 2.08,
+    "vix": 25.3,
+    "move": 92.2,
+    "naaim": 48.8,
+    "putCall": 0.95,
+    "erp": -0.14
   },
   "extra": {
     "netLiquidityAbs": 5.88,
-    "sp500": 7066
+    "sp500": 6970
   },
   "history": {
     "labels": [
