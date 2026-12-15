@@ -1752,5 +1752,221 @@
       });
     })();
   </script>
+
+
+
+<!-- 1. Lightweight Charts CDN (head 또는 body 하단 추가) -->
+<script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
+
+<!-- 2. 시계열 차트 컨테이너 HTML -->
+<section id="historical-chart-section" style="margin-top: 24px; padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
+  <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px;">
+    <div>
+      <h3 style="margin: 0; font-size: 18px; font-weight: 700; color: #0f172a;">Historical Macro & Volatility Time-Series</h3>
+      <p id="chart-subtitle" style="margin: 4px 0 0; font-size: 13px; color: #64748b;">지표를 선택하면 과거 추이와 S&P 500 상관관계를 비교할 수 있습니다.</p>
+    </div>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+      <!-- 지표 선택 드롭다운 -->
+      <select id="indicator-selector" style="padding: 6px 12px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 14px; font-weight: 600; color: #1e293b;">
+        <option value="vix">VIX 지수 (변동성)</option>
+        <option value="move">MOVE 지수 (채권 변동성)</option>
+        <option value="netLiquidityAbs">연준 순유동성 절대규모 ($T)</option>
+        <option value="netLiquidity">연준 순유동성 4주 변화율 (%)</option>
+        <option value="ust10y">미국채 10년물 금리 (%)</option>
+        <option value="curve10y2y">장단기 금리차 10Y-2Y (bp)</option>
+        <option value="hySpread">하이일드 스프레드 (%)</option>
+        <option value="dxy">달러 인덱스 (DXY)</option>
+        <option value="wti">WTI 국제유가 ($/bbl)</option>
+        <option value="bei10y">10년 기대인플레이션 BEI (%)</option>
+        <option value="naaim">NAAIM 노출지수 프록시</option>
+        <option value="putCall">Put/Call 비율 프록시</option>
+        <option value="erp">주식위험프리미엄 ERP (%)</option>
+      </select>
+
+      <!-- S&P 500 오버레이 토글 -->
+      <label style="display: flex; align-items: center; gap: 4px; font-size: 13px; color: #334155; cursor: pointer; padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 6px;">
+        <input type="checkbox" id="toggle-sp500" checked />
+        <span>S&P 500 비교</span>
+      </label>
+
+      <!-- 기간 선택 버튼 그룹 -->
+      <div id="timeframe-buttons" style="display: flex; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden;">
+        <button data-days="22" class="tf-btn">1M</button>
+        <button data-days="66" class="tf-btn">3M</button>
+        <button data-days="132" class="tf-btn">6M</button>
+        <button data-days="252" class="tf-btn active">1Y</button>
+        <button data-days="9999" class="tf-btn">ALL</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 차트 렌더링 영역 -->
+  <div id="tv-macro-chart" style="width: 100%; height: 400px;"></div>
+</section>
+
+<style>
+  .tf-btn {
+    padding: 6px 10px;
+    border: none;
+    border-right: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #475569;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .tf-btn:last-child { border-right: none; }
+  .tf-btn.active { background: #2563eb; color: #ffffff; }
+</style>
+
+<!-- 3. 차트 제어 스크립트 -->
+<script>
+(async function initHistoricalChart() {
+  const INDICATOR_META = {
+    vix: { title: 'CBOE VIX 지수', unit: '', color: '#dc2626', thresholds: [{ val: 20, label: '경계 (20)', color: '#f59e0b' }, { val: 30, label: '위기 (30)', color: '#dc2626' }] },
+    move: { title: 'ICE BofA MOVE 지수', unit: '', color: '#7c3aed', thresholds: [{ val: 110, label: '채권 스트레스 (110)', color: '#dc2626' }] },
+    netLiquidityAbs: { title: '연준 순유동성 (WALCL-TGA-RRP)', unit: '$T', color: '#0284c7', thresholds: [] },
+    netLiquidity: { title: '연준 순유동성 4주 변화율', unit: '%', color: '#0284c7', thresholds: [{ val: 0, label: '유동성 확장/축소 기준 (0%)', color: '#64748b' }] },
+    ust10y: { title: '미국채 10년물 금리', unit: '%', color: '#2563eb', thresholds: [{ val: 4.5, label: '고금리 압박 (4.5%)', color: '#dc2626' }] },
+    curve10y2y: { title: '장단기 금리차 (10Y-2Y)', unit: 'bp', color: '#059669', thresholds: [{ val: 0, label: '금리 역전선 (0bp)', color: '#dc2626' }] },
+    hySpread: { title: '하이일드 신용 스프레드', unit: '%', color: '#ea580c', thresholds: [{ val: 4.0, label: '신용 경색 경계 (4.0%)', color: '#dc2626' }] },
+    dxy: { title: '달러 인덱스 (DXY)', unit: '', color: '#4f46e5', thresholds: [] },
+    wti: { title: 'WTI 원유 선물', unit: '$', color: '#b45309', thresholds: [] },
+    bei10y: { title: '10년 기대인플레이션 (BEI)', unit: '%', color: '#d97706', thresholds: [{ val: 2.5, label: '인플레 경계 (2.5%)', color: '#dc2626' }] },
+    naaim: { title: 'NAAIM 액티브 노출 프록시', unit: '', color: '#0d9488', thresholds: [] },
+    putCall: { title: 'Put/Call 비율 프록시', unit: '', color: '#be185d', thresholds: [{ val: 1.0, label: '과매도/공포 (1.0)', color: '#2563eb' }] },
+    erp: { title: '주식위험프리미엄 (ERP)', unit: '%', color: '#16a34a', thresholds: [{ val: 1.0, label: '밸류에이션 부담 (1.0%)', color: '#dc2626' }] }
+  };
+
+  // 데이터 로드 (캐시 우회)
+  const resp = await fetch('./macro_data.json?t=' + Date.now());
+  const macroData = await resp.json();
+  const ts = macroData.timeseries || {};
+
+  const container = document.getElementById('tv-macro-chart');
+  const chart = LightweightCharts.createChart(container, {
+    layout: {
+      background: { type: 'solid', color: '#ffffff' },
+      textColor: '#334155',
+      fontFamily: "'Malgun Gothic', -apple-system, BlinkMacSystemFont, sans-serif",
+    },
+    grid: {
+      vertLines: { color: '#f1f5f9' },
+      horzLines: { color: '#f1f5f9' },
+    },
+    rightPriceScale: {
+      visible: true,
+      borderColor: '#cbd5e1',
+    },
+    leftPriceScale: {
+      visible: true,
+      borderColor: '#cbd5e1',
+    },
+    timeScale: {
+      borderColor: '#cbd5e1',
+      timeVisible: false,
+    },
+    crosshair: {
+      mode: LightweightCharts.CrosshairMode.Normal,
+    },
+  });
+
+  // 1) 메인 지표 시리즈 (좌측 Y축)
+  const mainSeries = chart.addAreaSeries({
+    priceScaleId: 'left',
+    lineWidth: 2,
+    lineColor: '#dc2626',
+    topColor: 'rgba(220, 38, 38, 0.18)',
+    bottomColor: 'rgba(220, 38, 38, 0.0)',
+  });
+
+  // 2) S&P 500 벤치마크 시리즈 (우측 Y축)
+  const spSeries = chart.addLineSeries({
+    priceScaleId: 'right',
+    lineWidth: 1.5,
+    color: 'rgba(100, 116, 139, 0.65)',
+    lineStyle: LightweightCharts.LineStyle.Solid,
+    title: 'S&P 500',
+  });
+
+  if (ts.sp500) {
+    spSeries.setData(ts.sp500);
+  }
+
+  let activePriceLines = [];
+
+  function renderIndicator(key) {
+    const meta = INDICATOR_META[key] || { title: key, unit: '', color: '#2563eb', thresholds: [] };
+    const data = ts[key] || [];
+
+    // 기존 임계선 제거
+    activePriceLines.forEach(pl => mainSeries.removePriceLine(pl));
+    activePriceLines = [];
+
+    mainSeries.applyOptions({
+      lineColor: meta.color,
+      topColor: meta.color + '2E', // 투명도 약 18%
+      bottomColor: meta.color + '00',
+      title: meta.title,
+    });
+
+    mainSeries.setData(data);
+
+    // 임계선 추가
+    meta.thresholds.forEach(th => {
+      const pl = mainSeries.createPriceLine({
+        price: th.val,
+        color: th.color,
+        lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: th.label,
+      });
+      activePriceLines.push(pl);
+    });
+  }
+
+  function applyTimeframe(days) {
+    const refData = ts.sp500 || ts.vix || [];
+    if (refData.length === 0) return;
+    if (days >= refData.length) {
+      chart.timeScale().fitContent();
+    } else {
+      const fromTime = refData[refData.length - days].time;
+      const toTime = refData[refData.length - 1].time;
+      chart.timeScale().setVisibleRange({ from: fromTime, to: toTime });
+    }
+  }
+
+  // 이벤트 바인딩
+  const selector = document.getElementById('indicator-selector');
+  selector.addEventListener('change', (e) => renderIndicator(e.target.value));
+
+  document.getElementById('toggle-sp500').addEventListener('change', (e) => {
+    spSeries.applyOptions({ visible: e.target.checked });
+  });
+
+  document.querySelectorAll('.tf-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.tf-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      applyTimeframe(parseInt(btn.dataset.days, 10));
+    });
+  });
+
+  // 반응형 리사이즈
+  new ResizeObserver(() => {
+    chart.applyOptions({ width: container.clientWidth });
+  }).observe(container);
+
+  // 초기 렌더링 (기본 VIX, 1Y)
+  renderIndicator('vix');
+  applyTimeframe(252);
+})();
+</script>
+
+
+
 </body>
 </html>
