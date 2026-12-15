@@ -1755,6 +1755,197 @@
 
 
 
+<!-- Lightweight Charts CDN (반드시 차트 스크립트보다 위에 위치해야 함) -->
+<script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
+
+<script>
+document.addEventListener('DOMContentLoaded', async function initHistoricalChart() {
+  const container = document.getElementById('tv-macro-chart');
+  const subtitle = document.getElementById('chart-subtitle');
+  if (!container) return;
+
+  // 라이브러리 로드 확인
+  if (typeof LightweightCharts === 'undefined') {
+    container.innerHTML = '<div style="padding:40px; text-align:center; color:#ef4444;">TradingView Lightweight Charts 라이브러리 로드 실패 (네트워크/CDN 확인 필요)</div>';
+    return;
+  }
+
+  // 기존 페이지 배경색 감지 (다크모드 자동 적응)
+  const bodyBg = window.getComputedStyle(document.body).backgroundColor;
+  const isDark = bodyBg && (bodyBg.includes('15, 23, 42') || bodyBg.includes('17, 24, 39') || bodyBg.includes('0, 0, 0') || bodyBg.includes('18, 18, 18') || bodyBg.includes('10, 14, 23'));
+  const section = document.getElementById('historical-chart-section');
+  if (section && isDark) {
+    section.style.background = '#1e293b';
+    section.style.borderColor = '#334155';
+    section.querySelector('h3').style.color = '#f8fafc';
+    subtitle.style.color = '#94a3b8';
+  }
+
+  const INDICATOR_META = {
+    vix: { title: 'CBOE VIX 지수', color: '#ef4444', thresholds: [{ val: 20, label: '경계 (20)', color: '#f59e0b' }, { val: 30, label: '위기 (30)', color: '#ef4444' }] },
+    move: { title: 'ICE BofA MOVE 지수', color: '#8b5cf6', thresholds: [{ val: 110, label: '스트레스 (110)', color: '#ef4444' }] },
+    netLiquidityAbs: { title: '연준 순유동성 ($T)', color: '#0ea5e9', thresholds: [] },
+    netLiquidity: { title: '연준 순유동성 4주 변화율 (%)', color: '#0ea5e9', thresholds: [{ val: 0, label: '기준 (0%)', color: '#64748b' }] },
+    ust10y: { title: '미국채 10년물 금리 (%)', color: '#3b82f6', thresholds: [{ val: 4.5, label: '4.5%', color: '#ef4444' }] },
+    curve10y2y: { title: '장단기 금리차 10Y-2Y (bp)', color: '#10b981', thresholds: [{ val: 0, label: '역전선 (0bp)', color: '#ef4444' }] },
+    hySpread: { title: '하이일드 스프레드 (%)', color: '#f97316', thresholds: [{ val: 4.0, label: '4.0%', color: '#ef4444' }] },
+    dxy: { title: '달러 인덱스 (DXY)', color: '#6366f1', thresholds: [] },
+    wti: { title: 'WTI 원유 선물 ($)', color: '#d97706', thresholds: [] },
+    bei10y: { title: '10년 기대인플레이션 (%)', color: '#eab308', thresholds: [{ val: 2.5, label: '2.5%', color: '#ef4444' }] },
+    naaim: { title: 'NAAIM 노출 프록시', color: '#14b8a6', thresholds: [] },
+    putCall: { title: 'Put/Call 비율 프록시', color: '#ec4899', thresholds: [{ val: 1.0, label: '1.0', color: '#3b82f6' }] },
+    erp: { title: '주식위험프리미엄 ERP (%)', color: '#22c55e', thresholds: [{ val: 1.0, label: '1.0%', color: '#ef4444' }] }
+  };
+
+  let macroData = {};
+  try {
+    const resp = await fetch('./macro_data.json?t=' + Date.now());
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    macroData = await resp.json();
+  } catch (err) {
+    container.innerHTML = `<div style="padding:40px; text-align:center; color:#ef4444;">macro_data.json 로드 실패: ${err.message}</div>`;
+    return;
+  }
+
+  let ts = macroData.timeseries || {};
+
+  // timeseries가 아직 없는 구버전 JSON일 경우 안내 및 임시 폴백 생성
+  if (!ts.vix || ts.vix.length === 0) {
+    subtitle.innerHTML = '<span style="color:#f59e0b; font-weight:600;">⚠ 아직 일별 시계열(timeseries)이 생성되지 않았습니다. GitHub Actions에서 fetch_macro.py를 1회 실행해 주세요.</span>';
+    if (macroData.history && macroData.history.liquidity) {
+      const baseYear = new Date().getFullYear();
+      ts.netLiquidityAbs = macroData.history.liquidity.map((v, i) => ({
+        time: `${baseYear}-01-${String(i + 1).padStart(2, '0')}`,
+        value: v
+      }));
+      ts.sp500 = macroData.history.sp500.map((v, i) => ({
+        time: `${baseYear}-01-${String(i + 1).padStart(2, '0')}`,
+        value: v
+      }));
+    }
+  }
+
+  // 컨테이너 높이 강제 보장
+  if (container.clientHeight < 100) {
+    container.style.height = '400px';
+  }
+
+  const chart = LightweightCharts.createChart(container, {
+    width: container.clientWidth || 800,
+    height: 400,
+    layout: {
+      background: { type: 'solid', color: isDark ? '#1e293b' : '#ffffff' },
+      textColor: isDark ? '#cbd5e1' : '#334155',
+    },
+    grid: {
+      vertLines: { color: isDark ? '#334155' : '#f1f5f9' },
+      horzLines: { color: isDark ? '#334155' : '#f1f5f9' },
+    },
+    rightPriceScale: { visible: true, borderColor: isDark ? '#475569' : '#cbd5e1' },
+    leftPriceScale: { visible: true, borderColor: isDark ? '#475569' : '#cbd5e1' },
+    timeScale: { borderColor: isDark ? '#475569' : '#cbd5e1', timeVisible: false },
+  });
+
+  const mainSeries = chart.addAreaSeries({
+    priceScaleId: 'left',
+    lineWidth: 2,
+    lineColor: '#ef4444',
+    topColor: 'rgba(239, 68, 68, 0.2)',
+    bottomColor: 'rgba(239, 68, 68, 0.0)',
+  });
+
+  const spSeries = chart.addLineSeries({
+    priceScaleId: 'right',
+    lineWidth: 1.5,
+    color: isDark ? 'rgba(148, 163, 184, 0.7)' : 'rgba(100, 116, 139, 0.7)',
+    title: 'S&P 500',
+  });
+
+  if (ts.sp500 && ts.sp500.length > 0) {
+    spSeries.setData(ts.sp500);
+  }
+
+  let activePriceLines = [];
+
+  function renderIndicator(key) {
+    const meta = INDICATOR_META[key] || { title: key, color: '#3b82f6', thresholds: [] };
+    const data = ts[key] || [];
+
+    activePriceLines.forEach(pl => mainSeries.removePriceLine(pl));
+    activePriceLines = [];
+
+    mainSeries.applyOptions({
+      lineColor: meta.color,
+      topColor: meta.color + '33',
+      bottomColor: meta.color + '00',
+      title: meta.title,
+    });
+
+    mainSeries.setData(data);
+
+    meta.thresholds.forEach(th => {
+      activePriceLines.push(mainSeries.createPriceLine({
+        price: th.val,
+        color: th.color,
+        lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: th.label,
+      }));
+    });
+  }
+
+  function applyTimeframe(days) {
+    const refData = ts.sp500 || ts.vix || [];
+    if (refData.length === 0) return;
+    if (days >= refData.length) {
+      chart.timeScale().fitContent();
+    } else {
+      chart.timeScale().setVisibleRange({
+        from: refData[refData.length - days].time,
+        to: refData[refData.length - 1].time,
+      });
+    }
+  }
+
+  const selector = document.getElementById('indicator-selector');
+  if (selector) {
+    // 만약 timeseries가 아직 없으면 폴백 데이터가 있는 항목으로 자동 전환
+    if ((!ts.vix || ts.vix.length === 0) && ts.netLiquidityAbs) {
+      selector.value = 'netLiquidityAbs';
+    }
+    selector.addEventListener('change', (e) => renderIndicator(e.target.value));
+    renderIndicator(selector.value);
+  }
+
+  const toggleSp = document.getElementById('toggle-sp500');
+  if (toggleSp) {
+    toggleSp.addEventListener('change', (e) => spSeries.applyOptions({ visible: e.target.checked }));
+  }
+
+  document.querySelectorAll('.tf-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.tf-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      applyTimeframe(parseInt(btn.dataset.days, 10));
+    });
+  });
+
+  new ResizeObserver(() => {
+    if (container.clientWidth > 0) {
+      chart.applyOptions({ width: container.clientWidth });
+    }
+  }).observe(container);
+
+  applyTimeframe(252);
+});
+</script>
+
+
+
+
+
+
 <!-- 1. Lightweight Charts CDN (head 또는 body 하단 추가) -->
 <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
 
