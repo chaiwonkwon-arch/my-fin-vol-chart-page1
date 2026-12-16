@@ -1,232 +1,148 @@
-import os
-import json
-import math
-from datetime import datetime, timezone, timedelta
-import requests
+"""Barbell v4: date-aware collection; no fabricated fallback observations."""
+import argparse, json, os, sys, math
+from pathlib import Path
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+from urllib.request import urlopen
+from urllib.parse import urlencode
 import pandas as pd
-import yfinance as yf
-
-FRED_API_KEY = os.environ.get("FRED_API_KEY", "").strip()
-OUTPUT_FILE = "macro_data.json"
-MAX_HISTORY_DAYS = 750  # 최근 약 3년 치 영업일 보관
-
-
-def load_existing_json():
-    if os.path.exists(OUTPUT_FILE):
-        try:
-            with open(OUTPUT_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return {}
-
-
-def fetch_fred_series(series_id: str, limit: int = 600) -> pd.Series:
-    """FRED API에서 관측치를 조회하여 날짜 인덱스 Series로 반환"""
-    if not FRED_API_KEY:
-        raise RuntimeError("FRED_API_KEY 환경변수가 설정되지 않았습니다.")
-    url = "https://api.stlouisfed.org/fred/series/observations"
-    params = {
-        "series_id": series_id,
-        "api_key": FRED_API_KEY,
-        "file_type": "json",
-        "sort_order": "desc",
-        "limit": limit,
-    }
-    resp = requests.get(url, params=params, timeout=20)
-    resp.raise_for_status()
-    obs = resp.json().get("observations", [])
-    records = {}
-    for row in obs:
-        val_str = row.get("value", ".")
-        if val_str != "." and val_str is not None:
-            try:
-                records[pd.to_datetime(row["date"]).tz_localize(None)] = float(val_str)
-            except ValueError:
-                continue
-    return pd.Series(records).sort_index()
-
-
-def fetch_yf_close(ticker: str, period: str = "2y") -> pd.Series:
-    """yfinance에서 일별 종가 시계열 조회 (timezone 제거)"""
-    df = yf.download(ticker, period=period, interval="1d", progress=False, auto_adjust=True)
-    if df.empty:
-        return pd.Series(dtype=float)
-    if isinstance(df.columns, pd.MultiIndex):
-        close = df["Close"][ticker].dropna()
-    else:
-        close = df["Close"].dropna()
-    close.index = pd.to_datetime(close.index).tz_localize(None)
-    return close.sort_index()
-
-
-def safe_round(val, decimals=2, fallback=None):
-    if val is None or (isinstance(val, float) and (math.isnan(val) or math.isinf(val))):
-        return fallback
-    return round(float(val), decimals)
-
-
-def series_to_lwc(series: pd.Series, decimals: int = 2) -> list:
-    """pandas Series를 Lightweight Charts 포맷 [{'time': 'YYYY-MM-DD', 'value': float}]로 변환"""
-    result = []
-    for dt, val in series.dropna().items():
-        if math.isnan(val) or math.isinf(val):
-            continue
-        result.append({
-            "time": dt.strftime("%Y-%m-%d"),
-            "value": round(float(val), decimals)
-        })
-    return result
-
-
-def merge_lwc_series(old_list: list, new_list: list, max_len: int = MAX_HISTORY_DAYS) -> list:
-    """기존 시계열과 신규 시계열을 날짜 기준으로 병합 및 정렬"""
-    merged = {item["time"]: item["value"] for item in (old_list or [])}
-    for item in new_list:
-        merged[item["time"]] = item["value"]
-    sorted_items = [{"time": k, "value": merged[k]} for k in sorted(merged.keys())]
-    return sorted_items[-max_len:]
-
-
-def main():
-    prev_data = load_existing_json()
-    prev_ind = prev_data.get("indicators", {})
-    prev_ts = prev_data.get("timeseries", {})
-
-    # 1. 연준 순유동성 (2년 치 시계열 계산)
-    walcl = fetch_fred_series("WALCL", limit=150)          # Millions $ (주간)
-    tga = fetch_fred_series("WTREGEN", limit=150)          # Millions $ (주간)
-    rrp = fetch_fred_series("RRPONTSYD", limit=600) * 1000.0  # Billions -> Millions $
-
-    # 2. 금리·신용·기대인플레이션 (FRED, 일별)
-    dgs10 = fetch_fred_series("DGS10", limit=600)
-    t10y2y = fetch_fred_series("T10Y2Y", limit=600) * 100.0  # % -> bp 변환
-    hy_oas = fetch_fred_series("BAMLH0A0HYM2", limit=600)
-    t10yie = fetch_fred_series("T10YIE", limit=600)
-
-    # 3. 시장 지표 (yfinance, 2년 일별)
-    dxy_s = fetch_yf_close("DX-Y.NYB", period="2y")
-    wti_s = fetch_yf_close("CL=F", period="2y")
-    vix_s = fetch_yf_close("^VIX", period="2y")
-    move_s = fetch_yf_close("^MOVE", period="2y")
-    sp500_s = fetch_yf_close("^GSPC", period="2y")
-
-    # 공통 영업일 인덱스 생성 (S&P500 거래일 기준)
-    master_idx = sp500_s.index if len(sp500_s) > 0 else dgs10.index
-    df_all = pd.DataFrame(index=master_idx)
-
-    # 순유동성 일별 매핑 및 4주(20영업일) 변화율 계산
-    df_liq_raw = pd.DataFrame({"walcl": walcl, "tga": tga}).ffill().dropna()
-    df_liq_raw["rrp"] = rrp.reindex(df_liq_raw.index, method="ffill")
-    df_liq_raw["net_liq_t"] = (df_liq_raw["walcl"] - df_liq_raw["tga"] - df_liq_raw["rrp"]) / 1_000_000.0
-
-    df_all["netLiquidityAbs"] = df_liq_raw["net_liq_t"].reindex(master_idx, method="ffill")
-    df_all["netLiquidity"] = df_all["netLiquidityAbs"].pct_change(periods=20) * 100.0
-
-    df_all["ust10y"] = dgs10.reindex(master_idx, method="ffill")
-    df_all["curve10y2y"] = t10y2y.reindex(master_idx, method="ffill")
-    df_all["hySpread"] = hy_oas.reindex(master_idx, method="ffill")
-    df_all["bei10y"] = t10yie.reindex(master_idx, method="ffill")
-    df_all["dxy"] = dxy_s.reindex(master_idx, method="ffill")
-    df_all["wti"] = wti_s.reindex(master_idx, method="ffill")
-    df_all["vix"] = vix_s.reindex(master_idx, method="ffill")
-    df_all["move"] = move_s.reindex(master_idx, method="ffill")
-    df_all["sp500"] = sp500_s
-
-    # 파생 시계열: NAAIM 프록시 & Put/Call 프록시
-    ret_20d = (df_all["sp500"] / df_all["sp500"].shift(20) - 1.0) * 100.0
-    df_all["naaim"] = (75.0 + ret_20d * 2.5 - (df_all["vix"] - 16.0) * 1.2).clip(15.0, 100.0)
-    df_all["putCall"] = (0.62 + (df_all["vix"] / 35.0) * 0.45).clip(0.55, 1.35)
-
-    # ERP 현재값 및 시계열 (현재 Forward E/P 기준 역산 추세 또는 스프레드)
+ROOT=Path(__file__).resolve().parent
+CACHE=ROOT/'data_cache'
+FRED={'walcl':'WALCL','tga':'WDTGAL','rrp':'RRPONTSYD','ust10y':'DGS10','ust2y':'DGS2','hySpread':'BAMLH0A0HYM2','bei10y':'T10YIE','nfci':'NFCI','real10y':'DFII10','sofr':'SOFR','iorb':'IORB'}
+YF={'sp500':'^GSPC','dxy':'DX-Y.NYB','wti':'CL=F','vix':'^VIX','move':'^MOVE'}
+OPTIONAL={'naaim':'naaim.csv','putCallRaw':'put_call.csv','earningsYield':'forward_earnings_yield.csv','hyArchive':'hy_oas.csv'}
+# Conservative estimated availability, NOT a vintage database.
+LAG={k:2 for k in FRED}
+LAG.update({'nfci':5,'rrp':1})
+MAXAGE={'netLiquidity':12,'netLiquidityAbs':12,'nfci':15,'naaim':14,'earningsYield':45,'erp':45}
+def finite(v):
+    try: return math.isfinite(float(v))
+    except (ValueError,TypeError): return False
+def atomic(path,obj):
+    tmp=path.with_suffix(path.suffix+'.tmp'); tmp.write_text(json.dumps(obj,ensure_ascii=False,allow_nan=False,separators=(',',':')),encoding='utf-8'); tmp.replace(path)
+def clean(s):
+    s=pd.to_numeric(s,errors='coerce'); s.index=pd.to_datetime(s.index).tz_localize(None).normalize()
+    s=s[s.map(finite)]; return s[~s.index.duplicated(keep='last')].sort_index()
+def cached(key,fetch,start,full,errors):
+    CACHE.mkdir(exist_ok=True); p=CACHE/(key+'.csv')
+    old=pd.Series(dtype=float)
+    if p.exists(): old=clean(pd.read_csv(p,index_col='date')['value'])
+    since=start if full or old.empty or old.index.min()>start+pd.Timedelta(days=35) else max(start,old.index.max()-pd.Timedelta(days=35))
     try:
-        spy_info = yf.Ticker("SPY").info
-        fwd_pe = spy_info.get("forwardPE") or spy_info.get("trailingPE") or 22.0
-        earnings_yield = (1.0 / float(fwd_pe)) * 100.0
-        erp_val = safe_round(earnings_yield - df_all["ust10y"].iloc[-1], 2, prev_ind.get("erp", 1.45))
-        # 과거 시계열은 S&P500 가격 변동분을 반영한 근사 E/P - 10Y 금리로 산출
-        latest_sp = df_all["sp500"].iloc[-1]
-        est_ey_series = earnings_yield * (latest_sp / df_all["sp500"])
-        df_all["erp"] = est_ey_series - df_all["ust10y"]
-    except Exception:
-        erp_val = prev_ind.get("erp", 1.45)
-        df_all["erp"] = erp_val
-
-    # 최신 단면 값 추출
-    latest = df_all.iloc[-1]
-    vix_velocity = safe_round(df_all["vix"].iloc[-1] - df_all["vix"].iloc[-2], 1, 0.0) if len(df_all) >= 2 else 0.0
-
-    # 각 지표별 반올림 자릿수 매핑
-    decimals_map = {
-        "netLiquidity": 2,
-        "netLiquidityAbs": 2,
-        "ust10y": 2,
-        "curve10y2y": 0,
-        "hySpread": 2,
-        "dxy": 2,
-        "wti": 1,
-        "bei10y": 2,
-        "vix": 1,
-        "move": 1,
-        "naaim": 1,
-        "putCall": 2,
-        "erp": 2,
-        "sp500": 0,
-    }
-
-    new_timeseries = {}
-    for col, dec in decimals_map.items():
-        if col in df_all.columns:
-            lwc_list = series_to_lwc(df_all[col], decimals=dec)
-            new_timeseries[col] = merge_lwc_series(prev_ts.get(col, []), lwc_list)
-
-    # 기존 12주 요약 history 호환성 유지
-    recent_liq = df_liq_raw["net_liq_t"].dropna().tail(12)
-    hist_labels = [dt.strftime("%m/%d") for dt in recent_liq.index]
-    hist_liq = [safe_round(v, 2, 6.0) for v in recent_liq.values]
-    hist_sp500 = [
-        int(round(sp500_s[sp500_s.index <= dt].iloc[-1])) if len(sp500_s[sp500_s.index <= dt]) else int(round(latest["sp500"]))
-        for dt in recent_liq.index
-    ]
-
-    kst = timezone(timedelta(hours=9))
-    now_kst = datetime.now(kst).isoformat()
-
-    payload = {
-        "lastUpdated": now_kst,
-        "source": "GitHub Actions (FRED + yfinance)",
-        "vixVelocity": vix_velocity,
-        "indicators": {
-            "netLiquidity": safe_round(latest["netLiquidity"], 2, prev_ind.get("netLiquidity", 1.45)),
-            "ust10y": safe_round(latest["ust10y"], 2, prev_ind.get("ust10y", 4.18)),
-            "curve10y2y": int(round(latest["curve10y2y"])) if not math.isnan(latest["curve10y2y"]) else prev_ind.get("curve10y2y", 28),
-            "hySpread": safe_round(latest["hySpread"], 2, prev_ind.get("hySpread", 3.12)),
-            "dxy": safe_round(latest["dxy"], 2, prev_ind.get("dxy", 103.65)),
-            "wti": safe_round(latest["wti"], 1, prev_ind.get("wti", 69.8)),
-            "bei10y": safe_round(latest["bei10y"], 2, prev_ind.get("bei10y", 2.28)),
-            "vix": safe_round(latest["vix"], 1, prev_ind.get("vix", 16.4)),
-            "move": safe_round(latest["move"], 1, prev_ind.get("move", 94.5)),
-            "naaim": safe_round(latest["naaim"], 1, prev_ind.get("naaim", 78.5)),
-            "putCall": safe_round(latest["putCall"], 2, prev_ind.get("putCall", 0.82)),
-            "erp": erp_val,
-        },
-        "extra": {
-            "netLiquidityAbs": safe_round(latest["netLiquidityAbs"], 2, prev_data.get("extra", {}).get("netLiquidityAbs", 6.18)),
-            "sp500": int(round(latest["sp500"])) if not math.isnan(latest["sp500"]) else prev_data.get("extra", {}).get("sp500", 6045),
-        },
-        "history": {
-            "labels": hist_labels,
-            "liquidity": hist_liq,
-            "sp500": hist_sp500,
-        },
-        "timeseries": new_timeseries,
-    }
-
-    with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
-
-    print(f"[{now_kst}] macro_data.json 업데이트 완료 (시계열 길이: {len(new_timeseries.get('vix', []))}일)")
-
-
-if __name__ == "__main__":
-    main()
+        new=clean(fetch(since))
+        if new.empty: raise ValueError('empty source')
+        merged=clean(pd.concat([old,new])); merged=merged[merged.index>=start]; merged.rename('value').to_csv(p,index_label='date')
+        return merged
+    except Exception as e:
+        # Exception text can contain credential-bearing URLs; never print it.
+        errors[key]=type(e).__name__
+        return old[old.index>=start] if len(old) else old
+def fred(code,start):
+    key=os.environ.get('FRED_API_KEY')
+    if not key: raise RuntimeError('FRED_API_KEY required')
+    q=urlencode(dict(series_id=code,api_key=key,file_type='json',observation_start=start.strftime('%Y-%m-%d'),limit=100000))
+    with urlopen('https://api.stlouisfed.org/fred/series/observations?'+q,timeout=30) as r: obs=json.load(r)['observations']
+    return pd.Series({o['date']:o['value'] for o in obs},dtype=object)
+def yahoo(code,start):
+    import yfinance as yf
+    df=yf.download(code,start=start.date().isoformat(),interval='1d',auto_adjust=False,progress=False,threads=False,timeout=25)
+    if df.empty: return pd.Series(dtype=float)
+    c=df['Close']; return c.iloc[:,0] if isinstance(c,pd.DataFrame) else c
+def align(s,idx,lag=0,maxage=7,available=None):
+    if s.empty: return pd.DataFrame({'value':float('nan'),'obs':pd.NaT,'available':pd.NaT},index=idx)
+    s=clean(s); dates=s.index
+    avail=dates+pd.offsets.BDay(lag) if available is None else pd.DatetimeIndex(available)
+    a=pd.DataFrame({'value':s.values,'obs':dates,'available':avail}).sort_values('available').drop_duplicates('available',keep='last')
+    out=pd.merge_asof(pd.DataFrame({'date':idx}),a,left_on='date',right_on='available',direction='backward').set_index('date')
+    out.loc[(out.index-out['obs']).dt.days>maxage,'value']=float('nan')
+    return out
+def read_optional(path):
+    # Source-provided availability is mandatory; never assume survey/estimate publication dates.
+    d=pd.read_csv(path); required={'date','available_date','value'}
+    if not required<=set(d): raise ValueError('CSV requires date, available_date, value')
+    d['date']=pd.to_datetime(d['date']).dt.normalize(); d['available_date']=pd.to_datetime(d['available_date']).dt.normalize()
+    d['value']=pd.to_numeric(d['value'],errors='raise')
+    if (d.available_date<d.date).any() or not d.value.map(finite).all() or d.date.duplicated().any(): raise ValueError('invalid dates/values')
+    d=d.sort_values('date')
+    return pd.Series(d.value.values,index=d.date),pd.DatetimeIndex(d.available_date)
+def build(raw, optional, errors, years, end=None):
+    # exclude current US session, even after close; guarantees no partial-day close.
+    end=pd.Timestamp(end or datetime.now(ZoneInfo('America/New_York')).date())
+    sp=raw['sp500']; idx=sp.index[sp.index<end]
+    if len(idx)<60: raise ValueError('insufficient SP500 observations')
+    aligned={}
+    for k,s in raw.items():
+        if k in ['walcl','tga','rrp']: continue
+        aligned[k]=align(s,idx,LAG.get(k,0),MAXAGE.get(k,7))
+    # Wednesday stock + Wednesday stock + overnight observation; publish conservatively Friday.
+    if all(len(raw[k]) for k in ['walcl','tga','rrp']):
+        weekly=pd.concat([raw['walcl'].rename('assets'),raw['tga'].rename('tga'),raw['rrp'].rename('rrp')],axis=1).reindex(raw['walcl'].index)
+        nl=((weekly.assets-weekly.tga-weekly.rrp*1000)/1e6).dropna()
+        previous=nl.reindex(nl.index-pd.Timedelta(days=28)); previous.index=nl.index
+        change=(nl/previous-1)*100
+        aligned['netLiquidityAbs']=align(nl,idx,2,12)
+        aligned['netLiquidity']=align(change.dropna(),idx,2,12)
+    for k,(s,a) in optional.items():
+        if k=='hyArchive':
+            archived=align(s,idx,available=a,maxage=7)
+            base=aligned['hySpread']; aligned['hySpread']=base.combine_first(archived)
+        elif k=='putCallRaw':
+            # average actual observations, not forward-filled daily values; publication date=max of inputs
+            avail=pd.Series(a,index=s.index)
+            dates=pd.Series(avail.index,index=avail.index)
+            smooth=s.rolling(5,min_periods=5).mean().dropna()
+            for dt in smooth.index:
+                window=avail.loc[:dt].tail(5)
+                if (dt-window.index[0]).days>10: smooth.loc[dt]=float('nan')
+            smooth=smooth.dropna()
+            av=[avail.loc[:dt].tail(5).max() for dt in smooth.index]
+            aligned['putCall']=align(smooth,idx,available=av,maxage=7)
+        else: aligned[k]=align(s,idx,available=a,maxage=MAXAGE.get(k,7))
+    def derive(key,a,b,op):
+        if a not in aligned or b not in aligned:return
+        x,y=aligned[a],aligned[b]
+        z=x.copy(); z['value']=op(x.value,y.value); z['obs']=pd.concat([x.obs,y.obs],axis=1).min(axis=1); z['available']=pd.concat([x.available,y.available],axis=1).max(axis=1)
+        aligned[key]=z
+    derive('curve10y2y','ust10y','ust2y',lambda a,b:(a-b)*100)
+    derive('erp','earningsYield','ust10y',lambda a,b:a-b)
+    derive('fundingSpread','sofr','iorb',lambda a,b:(a-b)*100)
+    keys=['sp500','netLiquidity','netLiquidityAbs','ust10y','ust2y','curve10y2y','hySpread','dxy','wti','bei10y','vix','move','naaim','putCall','erp','nfci','real10y','fundingSpread']
+    def fmt(t): return t.strftime('%Y-%m-%d') if not pd.isna(t) else None
+    rows=[]
+    cutoff=idx.max()-pd.DateOffset(years=years)
+    for dt in idx[idx>=cutoff]:
+        vals={}; meta={}
+        for k in keys:
+            if k not in aligned:continue
+            r=aligned[k].loc[dt]
+            if finite(r.value): vals[k]=round(float(r.value),6);meta[k]=[fmt(r.obs),fmt(r.available)]
+        rows.append({'date':fmt(dt),'v':vals,'m':meta})
+    return {'schema':4,'mode':'collected','updated':datetime.now(timezone.utc).isoformat(),'requestedYears':years,'availability':'Conservative business-day lag estimates; revised historical observations, not ALFRED vintages. Optional CSV uses actual supplied dates.','errors':errors,'rows':rows,'sources':{**FRED,**YF,'netLiquidity':'WALCL-WDTGAL-RRPONTSYD','putCall':'CBOE actual CSV 5 observations','naaim':'licensed CSV','erp':'point-in-time earnings yield CSV minus DGS10','fundingSpread':'SOFR-IORB'}}
+def publish(payload,out):
+    atomic(out,payload)
+    # External JS fallback allows offline/file:// operation without fetch.
+    js=out.with_suffix('.js'); tmp=js.with_suffix('.js.tmp'); tmp.write_text('window.MACRO_DATA='+json.dumps(payload,ensure_ascii=False,allow_nan=False,separators=(',',':'))+';\n',encoding='utf-8');tmp.replace(js)
+def main():
+    p=argparse.ArgumentParser();p.add_argument('--years',type=int,default=10);p.add_argument('--full',action='store_true');p.add_argument('--output',type=Path,default=ROOT/'macro_data.json');p.add_argument('--allow-licensed-publish',action='store_true',help='Only after checking data redistribution rights');a=p.parse_args()
+    if not 1<=a.years<=20:p.error('years must be 1–20')
+    if not os.environ.get('FRED_API_KEY'):p.error('FRED_API_KEY not configured; existing snapshot preserved')
+    start=pd.Timestamp(datetime.now(ZoneInfo('America/New_York')).date())-pd.DateOffset(years=a.years)-pd.Timedelta(days=400)
+    errors={};raw={}
+    for k,c in FRED.items():raw[k]=cached(k,lambda s,c=c:fred(c,s),start,a.full,errors)
+    for k,c in YF.items():raw[k]=cached(k,lambda s,c=c:yahoo(c,s),start,a.full,errors)
+    optional={}
+    if a.allow_licensed_publish:
+        for k,f in OPTIONAL.items():
+            path=ROOT/'inputs'/f
+            if path.exists():optional[k]=read_optional(path)
+    if errors.get('sp500') or raw['sp500'].empty:sys.exit('SP500 collection failed: existing dashboard preserved')
+    if len(raw['vix'])==0 or errors.get('vix'):sys.exit('VIX collection failed: existing dashboard preserved')
+    if sum(len(raw[k])>0 for k in ['walcl','tga','ust10y','ust2y','dxy','wti','bei10y','nfci'])<6:sys.exit('Macro collection inadequate; existing dashboard preserved')
+    payload=build(raw,optional,errors,a.years)
+    if len(payload['rows'])<60:sys.exit('History insufficient')
+    if a.output.exists():
+        prev=json.loads(a.output.read_text()); old=prev.get('rows',[])
+        if prev.get('mode')=='collected' and old and (payload['rows'][-1]['date']<old[-1]['date'] or payload['rows'][0]['date']>old[0]['date'] and a.years>=prev.get('requestedYears',a.years) and len(payload['rows'])<len(old)-10):sys.exit('History regression; existing dashboard preserved')
+    publish(payload,a.output)
+    print(f"{len(payload['rows'])} trading days, {payload['rows'][0]['date']} .. {payload['rows'][-1]['date']}; errors: {errors}")
+if __name__=='__main__':main()
