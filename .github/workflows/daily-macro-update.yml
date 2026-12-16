@@ -1,46 +1,78 @@
 name: Daily Macro Data Update
-
 on:
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Rebuild complete history
+        type: boolean
+        default: false
   schedule:
-    # 매주 화~토 UTC 22:30 실행 = 한국시간(KST) 화~토 오전 07:30 (미국 월~금 장 마감 후)
     - cron: '30 22 * * 1-5'
-  workflow_dispatch: # GitHub Actions 탭에서 수동 즉시 실행 가능
-
 permissions:
   contents: write
-
+concurrency:
+  group: barbell-v4-data
+  cancel-in-progress: false
 jobs:
-  update-macro-json:
+  update:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 20
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-
-      - name: Fetch macro indicators & generate macro_data.json
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: actions/cache@v4
+        with:
+          path: data_cache
+          key: barbell-v4-raw-${{ github.run_id }}
+          restore-keys: barbell-v4-raw-
+      - name: Collect and validate
         env:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          FULL: ${{ inputs.full }}
         run: |
-          python fetch_macro.py
-
-      - name: Commit and push updated macro_data.json
-        run: |
-          git config --local user.email "github-actions[bot]@users.noreply.github.com"
-          git config --local user.name "github-actions[bot]"
-          git add macro_data.json
-          if git diff --staged --quiet; then
-            echo "변경된 데이터가 없습니다."
+          if [ "$FULL" = "true" ]; then
+            python fetch_macro.py --years 10 --full
           else
-            git commit -m "chore: update macro_data.json ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+            python fetch_macro.py --years 10
+          fi
+          python -m unittest discover -s tests
+          node tests/test_regime.js
+      - name: Commit data
+        run: |
+          git config user.name "macro-data-bot"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add macro_data.json macro_data.js
+          if ! git diff --cached --quiet; then
+            git commit -m "Update validated macro snapshot"
             git push
           fi
+  deploy:
+    # Opt-in: repository variable PUBLISH_PAGES=true, Pages source GitHub Actions.
+    if: github.ref == 'refs/heads/main' && vars.PUBLISH_PAGES == 'true'
+    needs: update
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/configure-pages@v5
+      - name: Prepare public files
+        run: |
+          mkdir -p public
+          cp index.html dashboard.js regime.js macro_data.json macro_data.js public/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - uses: actions/deploy-pages@v4
+        id: deployment
