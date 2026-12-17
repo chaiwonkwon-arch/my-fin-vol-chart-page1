@@ -17,7 +17,8 @@ function initialize(payload){if(payload?.schema!==4||!Array.isArray(payload.rows
 function choose(i){selected=Math.max(0,Math.min(rows.length-1,i));renderSelected();renderCharts();}
 function renderSelected(){
  let r=results[selected],m=rows[selected].m||{},id=r.id;
- $('selectedDate').value=selected;$('regime').textContent=id+' · '+R.labels[id];$('regime').style.color=R.colors[id];$('reason').textContent=r.reason;$('quality').textContent='거시 '+r.known+'/6 · 경계 '+r.high+' · 과열 조건 '+r.heat+' · 자료 '+r.quality;
+ $('selectedDate').value=selected;$('regime').textContent=id+' · '+R.labels[id];$('regime').style.color=R.colors[id];$('reason').textContent=r.reason;
+$('quality').textContent='거시 '+r.known+'/6 · 경계 '+r.high+' · 과열 조건 '+r.heat+' · 자료 '+r.quality+(r.panicType?' · '+r.panicType:'');
  $('price').textContent=num(r.v.sp500,0);$('market').textContent='VIX '+num(r.v.vix,1)+' · MOVE '+num(r.v.move,1)+' · 20일 수익률 '+num(r.v.momentum20,1)+'%';$('credit').textContent=r.credit+' / VIX 20일 고점 대비 하락 '+num(r.fall,1)+'%';
  let w=R.weights[id];$('alloc').textContent=w?w.join(' / ')+'%':'목표 비중 미정';$('allocbar').innerHTML=w?[85,...w.map(x=>x*.15)].map((n,i)=>'<span style="width:'+n+'%;background:'+['#597184','#36a576','#4e83bd','#d8b354'][i]+'"></span>').join(''):'';$('allocnote').textContent=w?'전체 Core 85% 고정 가정 · 전술 비중 모델값 (실행 아님)':'중립·판정 보류: 신규 목표 비중 부여하지 않음';
  $('metrics').innerHTML=Object.entries(R.defs).filter(([k,d])=>d[2].length||['nfci','real10y','fundingSpread','netLiquidityAbs','legacyNetLiquidityAbs'].includes(k)).filter(([k])=>k!=='legacyNetLiquidityAbs'||data.mode==='legacy-preview').map(([k,d])=>{

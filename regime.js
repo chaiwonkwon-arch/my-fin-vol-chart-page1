@@ -18,7 +18,12 @@ const defs={
  real10y:['10년 실질금리','%',[],1,'context','DFII10'],
  fundingSpread:['SOFR − IORB','bp',[],1,'context','자금시장 진단'],
  netLiquidityAbs:['순유동성 규모','$T',[],1,'context','동일 수요일 잔액'],
- legacyNetLiquidityAbs:['기존 혼합기준 유동성 (참고)','$T',[],1,'context','v3 자료; 판정 제외']
+ legacyNetLiquidityAbs:['기존 혼합기준 유동성 (참고)','$T',[],1,'context','v3 자료; 판정 제외'],
+ vtsRatio:['변동성 기간구조(VTS)','비율',[0.95,1.0,1.05],1,'stress','^VIX / ^VIX3M (1.05 초과 시 단기 투매 백워데이션)'],
+ csad:['섹터 CSAD','%',[0.45,0.35,0.28],-1,'heat','미국 11개 섹터 일간 절대편차 (급락 시 급감하면 동조화 쏠림)'],
+ amihudIlliq:['Amihud 비유동성','지수',[0.5,0.8,1.2],1,'stress','SPY 20일 이동평균 (×10^12), 상승 시 호가 공백 경고'],
+ volTargetLev:['Vol-Target 레버리지','x',[1.3,1.6,1.85],1,'heat','min(2.0, 0.10 / 20일 실현변동성)'],
+ ema50Dist:['EMA50 이격도','%',[],1,'context','^GSPC의 50일 지수이동평균 대비 괴리율(%)']
 };
 const labels=['판정 보류','추세 형성','과열 정점','방어·수축','반전 후보','중립·혼재'];
 const colors=['#8996a5','#268366','#c58a19','#c34d55','#317dc1','#787e98'];
@@ -66,10 +71,14 @@ function replay(rows,custom){
   if(prev===3&&prior?.id!==3)panicStart=i;
   if(prev===4&&prior?.id!==4)reverseStart=i;
   let quality=(!finite(v.netLiquidity)||!finite(v.hySpread)||['naaim','putCall','erp'].some(k=>!finite(v[k])))?'제한':'확장';
-  result.push({date:row.date,id:prev,raw,reason:prev===raw?reason:'전환 확인 대기(2거래일): '+reason,v,evals,known:known.length,high,crisis,credit,quality,fall,ma20,ma60,heat,relative});
+  let s1Signal=(finite(v.vtsRatio)&&v.vtsRatio>=1.05)||(finite(relative.csad)&&relative.csad<=15);
+   let panicType=prev!==3?null:(macroSevere?'System 2(거시·신용)':s1Signal?'System 1(단기 투매)':'혼합');
+  result.push({date:row.date,id:prev,raw,reason:prev===raw?reason:'전환 확인 대기(2거래일): 
+  result.push({date:row.date,id:prev,raw,reason:prev===raw?reason:'전환 확인 대기(2거래일): '+reason,v,evals,known:known.length,high,crisis,credit,quality,fall,ma20,ma60,heat,relative,panicType});
  }
  return result;
 }
 const api={defs,labels,colors,weights,config,validate,stage,replay};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Regime=api;
 })(typeof window!=='undefined'?window:globalThis);
+
