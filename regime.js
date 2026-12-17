@@ -1,7 +1,7 @@
 /* Deterministic sequential rule engine, shared by UI and tests. No future observations. */
 (function(root){
 const defs={
- netLiquidity:['순유동성 4주 변화율','%',[-0,-1,-2.2],-1,'macro','WALCL − WDTGAL − RRP, 전년 아닌 28일 전 대비'],
+ netLiquidity:['순유동성 4주 변화율','%',[-0,-1,-2.2],-1,'macro','주간 발행(수요일 잔액, 목~금 반영) · 28일 전 대비 변화율'],
  ust10y:['미 국채 10년물','%',[4.25,4.5,4.75],1,'macro','명목 장기 할인율'],
  curve10y2y:['10Y–2Y 금리차','bp',[40,65,90],1,'context','기울기만으로 위기판정하지 않음; 10Y/2Y 변화의 방향 참고'],
  hySpread:['하이일드 OAS','%',[3.5,4.2,5],1,'macro','신용 스프레드; 장기 데이터 제한'],
@@ -11,9 +11,9 @@ const defs={
  nfci:['Chicago Fed NFCI','',[0,.25,.5],1,'credit','HY OAS 미확보 구간의 대체 금융여건 지표; 서로 다른 단위'],
  vix:['VIX','pt',[20,26,32],1,'stress','주식 옵션 내재 변동성'],
  move:['MOVE','pt',[100,115,130],1,'stress','국채 옵션 내재 변동성'],
- naaim:['NAAIM 실제 노출도','%',[85,93,98],1,'heat','실제 주간 조사 CSV만 허용'],
- putCall:['실제 Put/Call 5일 평균','배',[.76,.70,.64],-1,'heat','CBOE 실제 거래비율 CSV; 지표 범주 고정'],
- erp:['선행 E/P − 10Y','%p',[1.2,.85,.55],-1,'heat','시점별 선행 이익수익률 입력 필요; ERP 자체는 아님'],
+ naaim:['NAAIM 노출도 (추정)','%',[85,93,98],1,'heat','실제 CSV 미확보 시 20일 모멘텀·VIX 기반 프록시 추정치'],
+ putCall:['Put/Call 5일 (추정)','배',[.76,.70,.64],-1,'heat','실제 CSV 미확보 시 VIX·VTS 기간구조 기반 프록시 추정치'],
+ erp:['선행 E/P − 10Y (추정)','%p',[1.2,.85,.55],-1,'heat','CSV 미확보 시 SPY 선행/후행 P/E 역산 추정치 − 10Y 금리'],
  momentum20:['S&P 500 20일 수익률','%',[4,7,10],1,'heat','실측 지수 기반 모멘텀; 투자자 포지션으로 명명하지 않음'],
  real10y:['10년 실질금리','%',[],1,'context','DFII10'],
  fundingSpread:['SOFR − IORB','bp',[],1,'context','자금시장 진단'],

@@ -3,28 +3,54 @@
 const R=window.Regime,$=id=>document.getElementById(id),num=(v,d=2)=>Number.isFinite(v)?v.toLocaleString('en-US',{maximumFractionDigits:d,minimumFractionDigits:d}):'—',esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
 const stages=['안정','주의','경계','극단'],stageColors=['#268366','#bf8b25','#d16d33','#c34d55'];
 let config=R.config();try{config=R.validate(JSON.parse(localStorage.getItem('barbell-v4-config')))}catch(e){}
-let data,rows=[],results=[],selected=0,years=0,editing='',bounds=null;
+let data,rows=[],results=[],selected=0,years=0,detailYears=0,editing='',bounds=null;
 function save(){try{localStorage.setItem('barbell-v4-config',JSON.stringify(config))}catch(e){}}
-function renderPeriods(){const list=[[1,'1Y'],[3,'3Y'],[5,'5Y'],[10,'10Y'],[0,'ALL']];$('periods').innerHTML=list.map(([y,t])=>'<button data-y="'+y+'" class="'+(years===y?'active':'')+'">'+t+'</button>').join('');$('periods').querySelectorAll('button').forEach(b=>b.onclick=()=>{years=+b.dataset.y;renderPeriods();renderCharts()});}
-function visible(){if(!years)return results;let end=new Date(results.at(-1).date+'T00:00:00Z');end.setUTCFullYear(end.getUTCFullYear()-years);let from=end.toISOString().slice(0,10);return results.filter(r=>r.date>=from)}
+function visibleBy(y){
+  if(!y)return results;
+  let end=new Date(results.at(-1).date+'T00:00:00Z');
+  end.setUTCFullYear(end.getUTCFullYear()-y);
+  let from=end.toISOString().slice(0,10);
+  return results.filter(r=>r.date>=from);
+}
+function visible(){return visibleBy(years);}
+function renderPeriods(){
+  const list=[[1,'1Y'],[3,'3Y'],[5,'5Y'],[10,'10Y'],[0,'ALL']];
+  $('periods').innerHTML=list.map(([y,t])=>'<button data-y="'+y+'" class="'+(years===y?'active':'')+'">'+t+'</button>').join('');
+  $('periods').querySelectorAll('button').forEach(b=>b.onclick=()=>{years=+b.dataset.y;renderPeriods();renderCharts()});
+  if($('detailPeriods')){
+    $('detailPeriods').innerHTML=list.map(([y,t])=>'<button data-dy="'+y+'" class="'+(detailYears===y?'active':'')+'">'+t+'</button>').join('');
+    $('detailPeriods').querySelectorAll('button').forEach(b=>b.onclick=()=>{detailYears=+b.dataset.dy;renderPeriods();drawDetail()});
+  }
+}
 function initialize(payload){if(payload?.schema!==4||!Array.isArray(payload.rows)||!payload.rows.length)throw Error('v4 JSON 데이터 형식 오류');
  const ok=payload.rows.every((r,i)=>/^\d{4}-\d{2}-\d{2}$/.test(r.date)&&r.v&&(!i||payload.rows[i-1].date<r.date)&&Number.isFinite(r.v.sp500));if(!ok)throw Error('데이터 날짜/지수 검증 실패');
  data=payload;rows=payload.rows;selected=rows.length-1;results=R.replay(rows,config);$('selectedDate').innerHTML=rows.map((r,i)=>'<option value="'+i+'">'+esc(r.date)+'</option>').reverse().join('');
  $('coverage').textContent=rows[0].date+' ~ '+rows.at(-1).date+' / '+rows.length.toLocaleString()+' 거래일 · 요청 '+(payload.requestedYears||10)+'년 · 수집/첨부 '+String(payload.updated||'').slice(0,16);
- $('notice').textContent=(data.mode==='legacy-preview'?'첨부 v3 데이터 기반 제한 검증본: 약 2년만 표시. 수정된 순유동성과 실제 NAAIM·Put/Call·선행 E/P는 미확보이며 판정에서 제외. 10년 수집은 GitHub Actions 실행 후 반영.':'수집된 데이터 기준 · 실제 이용가능일은 추정 또는 공급자가 제공한 날짜. 결측·오류 자료는 판정에서 제외.')+' '+(Object.keys(payload.errors||{}).length?'수집 실패: '+Object.keys(payload.errors).join(', '):'');
+ $('notice').textContent=(data.mode==='legacy-preview'?'첨부 v3 데이터 기반 제한 검증본: 약 2년만 표시. 수정된 순유동성과 실제 NAAIM·Put/Call·선행 E/P는 미확보이며 판정에서 제외. 10년 수집은 GitHub Actions 실행 후 반영.':'수집된 데이터 기준 · 실제 이용가능일은 추정 또는 공급자가 제공한 날짜. 결측·오류 자료는 판정에서 제외(선택일 미발행 시 직전 최신 발행분 표시).')+' '+(Object.keys(payload.errors||{}).length?'수집 실패: '+Object.keys(payload.errors).join(', '):'');
  const keys=Object.keys(R.defs);$('indicator').innerHTML=keys.map(k=>'<option value="'+k+'">'+esc(R.defs[k][0])+'</option>').join('');$('indicator').value='vix';
  renderPeriods();renderSelected();renderCharts();}
 function choose(i){selected=Math.max(0,Math.min(rows.length-1,i));renderSelected();renderCharts();}
 function renderSelected(){
  let r=results[selected],m=rows[selected].m||{},id=r.id;
- $('selectedDate').value=selected;$('regime').textContent=id+' · '+R.labels[id];$('regime').style.color=R.colors[id];$('reason').textContent=r.reason;
-$('quality').textContent='거시 '+r.known+'/6 · 경계 '+r.high+' · 과열 조건 '+r.heat+' · 자료 '+r.quality+(r.panicType?' · '+r.panicType:'');
+ $('selectedDate').value=selected;$('regime').textContent=id+' · '+R.labels[id];$('regime').style.color=R.colors[id];$('reason').textContent=r.reason;$('quality').textContent='거시 '+r.known+'/6 · 경계 '+r.high+' · 과열 조건 '+r.heat+' · 자료 '+r.quality+(r.panicType?' · '+r.panicType:'');
  $('price').textContent=num(r.v.sp500,0);$('market').textContent='VIX '+num(r.v.vix,1)+' · MOVE '+num(r.v.move,1)+' · 20일 수익률 '+num(r.v.momentum20,1)+'%';$('credit').textContent=r.credit+' / VIX 20일 고점 대비 하락 '+num(r.fall,1)+'%';
  let w=R.weights[id];$('alloc').textContent=w?w.join(' / ')+'%':'목표 비중 미정';$('allocbar').innerHTML=w?[85,...w.map(x=>x*.15)].map((n,i)=>'<span style="width:'+n+'%;background:'+['#597184','#36a576','#4e83bd','#d8b354'][i]+'"></span>').join(''):'';$('allocnote').textContent=w?'전체 Core 85% 고정 가정 · 전술 비중 모델값 (실행 아님)':'중립·판정 보류: 신규 목표 비중 부여하지 않음';
- $('metrics').innerHTML=Object.entries(R.defs).filter(([k,d])=>d[2].length||['nfci','real10y','fundingSpread','netLiquidityAbs','legacyNetLiquidityAbs'].includes(k)).filter(([k])=>k!=='legacyNetLiquidityAbs'||data.mode==='legacy-preview').map(([k,d])=>{
- let s=r.evals[k],v=r.v[k],date=m[k];return '<article class="metric"><div class="row"><strong>'+esc(d[0])+'</strong><span class="pill" style="color:'+(s===null?'var(--muted)':stageColors[s])+'">'+(s===null?(Number.isFinite(v)?'참고':'미확보'):s+' '+stages[s])+'</span></div><div class="val">'+num(v,k==='sp500'?0:2)+' <small class="muted">'+esc(d[1])+'</small></div><div class="desc">'+esc(d[5])+'</div><div class="muted">'+(date?'관측 '+esc(date[0])+' / 이용 '+esc(date[1]):k==='momentum20'&&Number.isFinite(v)?'해당일 지수에서 산출':'자료 없음')+'</div><div class="muted">'+(Number.isFinite(r.relative[k])?'과거 252일 백분위 '+num(r.relative[k],0)+'%':'')+'</div><div class="row">'+(config[k]?'<button data-edit="'+k+'">임계치 '+config[k].join(' / ')+'</button>':'')+'<button data-chart="'+k+'">차트</button></div></article>'}).join('');
+ $('metrics').innerHTML=Object.entries(R.defs).filter(([k,d])=>d[2].length||['nfci','real10y','fundingSpread','netLiquidityAbs','ema50Dist','legacyNetLiquidityAbs'].includes(k)).filter(([k])=>k!=='legacyNetLiquidityAbs'||data.mode==='legacy-preview').map(([k,d])=>{
+ let s=r.evals[k],v=r.v[k],date=m[k],isFallback=false;
+ if(!Number.isFinite(v)){
+   for(let j=selected-1;j>=0;j--){
+     if(Number.isFinite(results[j].v[k])){
+       v=results[j].v[k];
+       date=rows[j].m?.[k];
+       s=results[j].evals[k];
+       isFallback=true;
+       break;
+     }
+   }
+ }
+ return '<article class="metric"><div class="row"><strong>'+esc(d[0])+'</strong><span class="pill" style="color:'+(s===null?'var(--muted)':stageColors[s])+'">'+(s===null?(Number.isFinite(v)?'참고':'미확보'):s+' '+stages[s])+'</span></div><div class="val">'+num(v,k==='sp500'?0:2)+' <small class="muted">'+esc(d[1])+'</small></div><div class="desc">'+esc(d[5])+'</div><div class="muted">'+(date?'관측 '+esc(date[0])+' / 이용 '+esc(date[1])+(isFallback?' (직전 최신치 표시)':''):k==='momentum20'&&Number.isFinite(v)?'해당일 지수에서 산출':'자료 없음')+'</div><div class="muted">'+(Number.isFinite(r.relative[k])?'과거 252일 백분위 '+num(r.relative[k],0)+'%':'')+'</div><div class="row">'+(config[k]?'<button data-edit="'+k+'">임계치 '+config[k].join(' / ')+'</button>':'')+'<button data-chart="'+k+'">차트</button></div></article>'}).join('');
  $('metrics').querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>openEdit(b.dataset.edit));$('metrics').querySelectorAll('[data-chart]').forEach(b=>b.onclick=()=>{$('indicator').value=b.dataset.chart;drawDetail();$('detailChart').scrollIntoView({behavior:'smooth',block:'center'})});
- $('sourceStatus').innerHTML='<table><thead><tr><th>지표</th><th>관측일</th><th>상태</th></tr></thead><tbody>'+Object.entries(R.defs).filter(([k,d])=>d[2].length).map(([k,d])=>'<tr><td>'+esc(d[0])+'</td><td>'+esc(m[k]?.[0]||'—')+'</td><td>'+ (Number.isFinite(r.v[k])?'있음':'미확보')+'</td></tr>').join('')+'</tbody></table>';
+ $('sourceStatus').innerHTML='<table><thead><tr><th>지표</th><th>관측일</th><th>상태</th></tr></thead><tbody>'+Object.entries(R.defs).filter(([k,d])=>d[2].length).map(([k,d])=>'<tr><td>'+esc(d[0])+'</td><td>'+esc(m[k]?.[0]||'—')+'</td><td>'+(Number.isFinite(r.v[k])?'있음':'미확보')+'</td></tr>').join('')+'</tbody></table>';
 }
 function canvas(id){let el=$(id),rect=el.getBoundingClientRect(),w=Math.max(250,rect.width),h=rect.height||250,dpr=Math.min(2,window.devicePixelRatio||1);el.width=w*dpr;el.height=h*dpr;let c=el.getContext('2d');c.scale(dpr,dpr);return {el,c,w,h,ink:getComputedStyle(document.body).getPropertyValue('--muted').trim()};}
 function plot(id,a,key,main){
@@ -40,7 +66,7 @@ function plot(id,a,key,main){
  let chosen=a.findIndex(r=>r.date===results[selected].date);if(chosen>=0){c.strokeStyle=ink;c.setLineDash([3,3]);c.beginPath();c.moveTo(X(chosen),y0);c.lineTo(X(chosen),y1);c.stroke();c.setLineDash([]);if(Number.isFinite(a[chosen].v[key])){c.fillStyle='#2b6ea4';c.beginPath();c.arc(X(chosen),Y(a[chosen].v[key]),4,0,Math.PI*2);c.fill();}}
  c.fillStyle=ink;c.textAlign='center';let n=w<500?3:6;for(let j=0;j<n;j++){let i=Math.round((a.length-1)*j/(n-1));c.fillText(a[i].date.slice(0,7),X(i),h-5);}
 }
-function drawDetail(){plot('detailChart',visible(),$('indicator').value,false);}
+function drawDetail(){plot('detailChart',visibleBy(detailYears),$('indicator').value,false);}
 function renderCharts(){if(!results.length)return;let a=visible();plot('historyChart',a,'sp500',true);drawDetail();
  let counts=R.labels.map((_,id)=>a.filter(r=>r.id===id).length),sw=a.slice(1).filter((r,i)=>r.id!==a[i].id).length;
  $('freq').textContent=a.length+' 거래일 · '+a[0].date+' ~ '+a.at(-1).date+' · 전환 '+sw+'회';
