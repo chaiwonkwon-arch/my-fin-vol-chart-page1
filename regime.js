@@ -39,7 +39,6 @@ function replay(rows,custom){
   if(finite(p)&&finite(older)&&older>0)v.momentum20=(p/older-1)*100;
   let evals={},relative={};for(let k in defs){
    evals[k]=stage(k,v[k],c);
-   // Compare only against preceding values; report diagnostic percentile, not a calibrated threshold.
    let hist=rows.slice(Math.max(0,i-252),i).map(r=>r.v[k]).filter(finite);
    if(hist.length>=120&&finite(v[k]))relative[k]=100*(hist.filter(x=>x<v[k]).length+.5*hist.filter(x=>x===v[k]).length)/hist.length;
   }
@@ -64,7 +63,6 @@ function replay(rows,custom){
   else if(heat>=2&&p>ma20){raw=2;reason='독립적으로 명명한 과열 조건 2개 이상 및 상승 추세';}
   else if(p>ma20&&p>ma60&&high===0){raw=1;reason='20·60일선 상회, 거시 경계 없음';}
   else{raw=5;reason='혼재: 추세 또는 과열·반전 확인 부족';}
-  // Avoid double-counting VIX and its own transforms; optional heat not manufactured.
   if(raw===0||raw===3||raw===4){prev=raw;pending=raw;days=0;}
   else if(raw===prev){pending=raw;days=0;}
   else{if(raw!==pending){pending=raw;days=1;}else days++;if(days>=2||prev===0||prev===4){prev=raw;days=0;}}
@@ -72,8 +70,7 @@ function replay(rows,custom){
   if(prev===4&&prior?.id!==4)reverseStart=i;
   let quality=(!finite(v.netLiquidity)||!finite(v.hySpread)||['naaim','putCall','erp'].some(k=>!finite(v[k])))?'제한':'확장';
   let s1Signal=(finite(v.vtsRatio)&&v.vtsRatio>=1.05)||(finite(relative.csad)&&relative.csad<=15);
-   let panicType=prev!==3?null:(macroSevere?'System 2(거시·신용)':s1Signal?'System 1(단기 투매)':'혼합');
-  result.push({date:row.date,id:prev,raw,reason:prev===raw?reason:'전환 확인 대기(2거래일): 
+  let panicType=prev!==3?null:(macroSevere?'System 2(거시·신용)':s1Signal?'System 1(단기 투매)':'혼합');
   result.push({date:row.date,id:prev,raw,reason:prev===raw?reason:'전환 확인 대기(2거래일): '+reason,v,evals,known:known.length,high,crisis,credit,quality,fall,ma20,ma60,heat,relative,panicType});
  }
  return result;
@@ -81,4 +78,3 @@ function replay(rows,custom){
 const api={defs,labels,colors,weights,config,validate,stage,replay};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Regime=api;
 })(typeof window!=='undefined'?window:globalThis);
-
