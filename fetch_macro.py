@@ -56,7 +56,7 @@ def atomic(path, obj):
 
 def clean(s):
     s = pd.to_numeric(s, errors='coerce')
-    s.index = pd.to_datetime(s.index).tz_localize(None).normalize()
+    s.index = pd.to_datetime(s.index).tz_localize(None).normalize().astype('datetime64[ns]')
     s = s[s.map(finite)]
     return s[~s.index.duplicated(keep='last')].sort_index()
 
@@ -123,11 +123,16 @@ def yahoo_spy_dollar_vol(start):
 
 
 def align(s, idx, lag=0, maxage=7, available=None):
+    idx = pd.DatetimeIndex(pd.to_datetime(idx).tz_localize(None).normalize()).astype('datetime64[ns]')
     if s is None or s.empty:
         return pd.DataFrame({'value': float('nan'), 'obs': pd.NaT, 'available': pd.NaT}, index=idx)
     s = clean(s)
-    dates = s.index
-    avail = dates + pd.offsets.BDay(lag) if available is None else pd.DatetimeIndex(available)
+    dates = s.index.astype('datetime64[ns]')
+    avail = (
+        (dates + pd.offsets.BDay(lag)).astype('datetime64[ns]')
+        if available is None
+        else pd.DatetimeIndex(pd.to_datetime(available).tz_localize(None).normalize()).astype('datetime64[ns]')
+    )
     a = (
         pd.DataFrame({'value': s.values, 'obs': dates, 'available': avail})
         .sort_values('available')
